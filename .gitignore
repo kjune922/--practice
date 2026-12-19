@@ -3,3 +3,5 @@ test.pem
 *.tfstate.backup
 .terraform/
 .terraform.lock.hcl
+
+venv_locust/

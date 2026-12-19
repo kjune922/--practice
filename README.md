@@ -181,7 +181,7 @@ SELECT * FROM ai_history;
 다음단계-> Terraform을 활용해 Cloudwatch로 모니터링 환경 구축예정
 
 <CloudWatch 및 SNS로 실시간 통보채널 확보>
-1.우선 dlrudalswns2@gmail.com으로 구독을하여 일정 cpu사용량 초과시 알람이 오도록 설정
+1.우선 개인 메일로 구독을하여 일정 cpu사용량 초과시 알람이 오도록 설정
 
 
 2.ssm연결해서 현재 서버에 stress-ng --cpu 2 --timeout 600s 로 부하를 줬음
