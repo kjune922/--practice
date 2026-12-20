@@ -59,7 +59,7 @@ db_config = {
     "host": "${db_endpoint}",
     "database": "test_PostgreSQL",
     "user": "test",
-    "password": "dlrudalswns2!",
+    "password": "example-password",  # 예시 값 (main.tf의 db_password와 같아야 함)
     "port": 5432
 }
 
@@ -103,7 +103,7 @@ async def read_root():
     </head>
     <body class="chat-bg h-screen flex flex-col">
         <header class="bg-orange-600 text-white p-4 shadow-lg flex justify-between items-center">
-            <h1 class="text-xl font-bold">🚀 Llama 3 AI Chatbot Service</h1>
+            <h1 class="text-xl font-bold">🚀 TinyLlama AI Chatbot Service</h1>
             <span class="text-sm opacity-80">이경준의 클라우드 포트폴리오</span>
         </header>
         
@@ -164,8 +164,8 @@ async def read_root():
 @app.get("/ask")
 def ask_ai(prompt: str):
     try:
-        # 4. Ollama를 통한 Llama 3 모델 추론
-        response = ollama.chat(model='llama3', messages=[
+        # 4. Ollama를 통한 TinyLlama 모델 추론 (Llama 3는 t3.large에서 너무 느려 교체)
+        response = ollama.chat(model='tinyllama', messages=[
             {'role': 'user', 'content': prompt},
         ])
         answer = response['message']['content']

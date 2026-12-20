@@ -91,7 +91,7 @@ module "rds" {
   vpc_id = module.vpc.vpc_id
   db_name = "test_PostgreSQL"
   db_username = "test"
-  db_password = "dlrudalswns2!"
+  db_password = "example-password" # 예시 값입니다. 실제 비밀번호는 저장소에 두지 않습니다.
   private_subnet_ids = [module.vpc.private_subnet_ids[0],module.vpc.private_subnet_ids[1]]
   test_security_id = module.ec2.test_sg_id
 }

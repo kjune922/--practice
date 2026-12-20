@@ -44,7 +44,7 @@ app = FastAPI()
 db_config = {
     'host': 'terraform-20260303081151004400000003.cfo6ci2g6uc2.ap-northeast-2.rds.amazonaws.com',
     'user': 'test',
-    'password': 'dlrudalswns2!',
+    'password': 'example-password',  # 예시 값
     'db': 'testdb',
     'charset': 'utf8mb4',
     'cursorclass': pymysql.cursors.DictCursor

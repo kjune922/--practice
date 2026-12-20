@@ -45,7 +45,7 @@ resource "aws_sns_topic" "test_user_update" {
 resource "aws_sns_topic_subscription" "email_target" {
   topic_arn = aws_sns_topic.test_user_update.arn
   protocol = "email"
-  endpoint = "dlrudalswns2@gmail.com"
+  endpoint = "you@example.com" # 예시 값입니다. 알림 받을 메일 주소로 바꿔서 사용합니다.
 }
 
 
