@@ -1,218 +1,144 @@
-# Cloud-AI-Infra: AWS & IaC Automation Project
-"Terraform과 Docker를 활용한 고가용성 AWS 3-Tier 인프라 및 CI/CD 파이프라인 구축"
+# Cloud-oLlama-Infra
 
-1. 프로젝트 개요
-목적: 수동 인프라 구축의 한계를 극복하기 위해 **IaC(Terraform)**를 도입하고, 애플리케이션의 컨테이너화(Docker) 및 자동 배포(GitHub Actions) 환경을 구현함.
+Terraform으로 AWS 3-Tier 인프라를 만들고, 그 위에 Ollama 기반 AI 챗봇(FastAPI)을 올린 개인 프로젝트입니다.
 
-핵심 성과: 1분 20초 이내에 전체 인프라 리소스 배포 및 애플리케이션 업데이트 완료.
+- 기간: 2026.02 ~ 2026.03
+- 역할: 설계, Terraform 작성, 배포, 부하 테스트, 모니터링 (1인)
+- 기술: Terraform, AWS(VPC, ALB, Auto Scaling, RDS PostgreSQL, ECR, CloudWatch, SNS, Systems Manager), Docker, Nginx, Python FastAPI, Ollama, Locust, GitHub Actions
 
-2. 시스템 아키텍처
-![Architecture Diagram](./images/IaC-AWS.png)
+## 만든 이유
 
-3. 주요 구현 특징
-Infrastructure as Code (IaC): Terraform을 사용하여 VPC, Subnet, ALB, EC2, RDS, S3(Remote Backend)를 코드로 관리.
+AWS 실습 중 서버를 콘솔에서 손으로 만들고 지우다가, 정리하지 못한 자원 때문에 큰 비용이 청구된 적이 있습니다. 그래서 인프라를 코드로 만들고 `terraform destroy` 한 번으로 정리할 수 있게 하는 것부터 시작했고, 그 위에 실제로 돌아가는 서비스(AI 챗봇)를 올려 부하 테스트와 모니터링까지 해 봤습니다.
 
-고가용성(High Availability): Multi-AZ 설계를 통해 가용 영역 장애에 대비한 안정적인 서비스 환경 구축.
+## 아키텍처
 
-보안 및 망 분리: Public/Private 서브넷을 엄격히 분리하여 데이터베이스(RDS)를 외부 위협으로부터 보호.
+![아키텍처](./images/architecture.png)
 
-CI/CD 파이프라인: GitHub Actions를 통해 Docker 이미지를 빌드하고 AWS ECR에 자동 푸시하는 배포 자동화 구현.
+원본 다이어그램: [`docs/architecture.drawio`](./docs/architecture.drawio) (draw.io에서 열어 수정할 수 있습니다)
 
-4. 사용 기술 (Tech Stack)
-Cloud: AWS (VPC, EC2, ALB, RDS, S3, ECR)
+### 요청 흐름
 
-Automation/IaC: Terraform, GitHub Actions
+1. 사용자가 ALB 주소로 접속하면, ALB가 Private 서브넷의 EC2로 요청을 보냅니다.
+2. EC2 안에서는 Nginx(80)가 받아 FastAPI(8000)로 넘기고, FastAPI가 Ollama 모델에 질문합니다.
+3. 질문과 답변은 RDS PostgreSQL의 `ai_history` 테이블에 저장합니다.
 
-Container: Docker, FastAPI (Python)
+### 네트워크와 보안
 
--------------------------------------------------------
-2026-03-01 ~ 03-02 추가 업데이트
--------------------------------------------------------
+| 구분 | 구성 |
+| --- | --- |
+| VPC | 10.0.0.0/16, 가용 영역 2개(2a, 2b) |
+| Public 서브넷 | 10.0.0.0/24, 10.0.1.0/24. ALB와 NAT Gateway만 둠 |
+| Private 서브넷 | 10.0.2.0/24, 10.0.3.0/24. EC2(Auto Scaling)와 RDS |
+| EC2 보안 그룹 | 80 포트는 ALB 보안 그룹에서 오는 요청만 허용. SSH(22)는 열지 않음 |
+| RDS 보안 그룹 | 5432 포트는 EC2 보안 그룹에서 오는 요청만 허용 |
+| 서버 접속 | SSH 키 없이 Session Manager로 접속. 이를 위해 ssm, ssmmessages, ec2messages, sts VPC 엔드포인트를 둠 |
+| 밖으로 나가는 요청 | 패키지 설치와 모델 다운로드는 NAT Gateway를 거침 |
 
-1단계: 아키텍처 설계 (3-Tier Infrastructure)
-가장 먼저 구축한 것은 보안이 강화된 표준 기업용 아키텍처였습니다.
+### Terraform 구성
 
-Public Layer: **ALB(Application Load Balancer)**가 외부 트래픽을 수용합니다.
+```
+.
+├── main.tf            # provider, S3 백엔드, ECR, VPC 엔드포인트, 모듈 연결
+├── oidc.tf            # GitHub Actions가 쓰는 OIDC 공급자와 IAM 역할
+├── monitoring.tf      # CloudWatch 대시보드, CPU 알람, SNS 이메일
+├── outputs.tf         # ALB 주소, ECR 주소, 역할 ARN
+├── modules/
+│   ├── vpc/           # VPC, 서브넷 4개, IGW, NAT Gateway, 라우팅
+│   ├── alb/           # ALB, 대상 그룹, 리스너, ALB 보안 그룹
+│   ├── ec2/           # 시작 템플릿, Auto Scaling Group, 보안 그룹, SSM용 IAM 역할
+│   │   └── userdata_ollama.sh   # Nginx, Ollama, FastAPI 설치와 실행
+│   └── rds/           # PostgreSQL 16.8, DB 서브넷 그룹, RDS 보안 그룹
+├── app/               # ECR에 올리는 FastAPI 이미지 (Dockerfile)
+├── locustfile.py      # 부하 테스트
+└── .github/workflows/terraform-ci.yml
+```
 
-Private Layer: EC2 인스턴스들이 외부 노출 없이 안전하게 숨어 있습니다.
+- 상태 파일은 S3에 두고, DynamoDB로 잠가서 동시에 `apply`하는 것을 막았습니다.
+- 워크스페이스로 환경을 나눴습니다. dev는 t3.large 1대(최대 2대), prod는 2대(최대 4대)로 시작합니다.
+- RDS 엔드포인트는 `templatefile`로 시작 스크립트에 넣어, 주소를 코드에 적지 않았습니다.
 
-Data Layer: **RDS(MySQL)**가 프라이빗 환경에서 EC2와 통신합니다.
+### 배포 (GitHub Actions)
 
-🔒 2단계: 프라이빗 접속의 비밀 (VPC Endpoints & STS)
-프라이빗 서브넷에 있는 EC2에 SSH 키 없이 접속하기 위해 **SSM(Systems Manager)**을 사용했습니다. 이를 위해 인터넷 없이 AWS 서비스와 대화하는 '전용 통로'를 뚫었습니다.
+main 브랜치에 푸시하면 GitHub Actions가 OIDC로 IAM 역할을 받아 다음을 실행합니다. AWS 액세스 키는 저장소에 두지 않습니다.
 
-VPC Interface Endpoints: ssm, ec2messages, ssmmessages 3총사를 생성.
+1. `terraform init`, dev 워크스페이스 선택, `plan`, `apply`
+2. `app/`의 Docker 이미지를 빌드해 ECR에 커밋 해시 태그와 `latest`로 푸시 (푸시할 때 취약점 스캔)
 
-STS Endpoint: 마지막 퍼즐 조각. 인스턴스가 자신의 IAM Role(신분증)을 AWS 본사에 확인받기 위해 필요한 통로입니다.
+### 모니터링
 
-보안 그룹 자가 허용(Self-reference): 보안 그룹 설정에서 HTTPS(443) 포트의 Source를 자기 자신의 보안 그룹 ID로 설정해야 인스턴스가 엔드포인트 대문을 열고 대화할 수 있습니다.
+- CloudWatch 대시보드에서 Auto Scaling Group의 CPU 사용률을 봅니다.
+- CPU 평균이 1분 단위로 두 번 연속 80% 이상이면 알람이 울리고, SNS가 이메일을 보냅니다.
+- Session Manager로 서버에 들어가 `stress-ng --cpu 2 --timeout 600s`로 부하를 줘서, 알람 메일이 오고 부하를 멈추면 CPU가 내려가는 것까지 확인했습니다.
 
-🌐 3단계: 인터넷 통로와 패키지 관리 (NAT Gateway)
-SSM 접속은 성공했지만, 인스턴스 안에서 도커나 파이썬을 깔려고 하니 인터넷이 안 되는 문제가 발생했습니다.
+## 트러블슈팅
 
-NAT Gateway: 퍼블릭 서브넷에 설치하여 프라이빗 EC2가 밖으로 나가는 것만 허용했습니다.
+### 1. Private 서브넷의 EC2에 Session Manager로 접속이 안 됨
 
-Route Table: 프라이빗 라우팅 테이블에 0.0.0.0/0 -> NAT Gateway ID 규칙을 추가하여 인스턴스에게 외출 경로를 알려줬습니다.
+- **원인:** Private 서브넷에는 인터넷 경로가 없어서, EC2가 Systems Manager와 통신할 길이 없었습니다.
+- **해결:** ssm, ssmmessages, ec2messages 엔드포인트를 만들었고, EC2가 자기 IAM 역할을 확인받는 데 필요한 sts 엔드포인트도 추가했습니다. 엔드포인트는 HTTPS(443)로 통신하므로 보안 그룹에서 같은 보안 그룹끼리 443을 허용했습니다.
 
-AL2023 & DNF: 사용 중인 Amazon Linux 2023에서는 기존의 yum 대신 차세대 패키지 관리자인 **dnf**를 사용하는 것이 표준임을 확인했습니다.
+### 2. 접속은 되는데 패키지 설치가 안 됨
 
-🚀 4단계: 애플리케이션 자동 배포 (User Data)
-인스턴스가 생성될 때 자동으로 앱을 실행하기 위해 userdata.sh를 완성했습니다.
+- **원인:** 엔드포인트는 AWS 서비스와만 통신하게 해 줄 뿐, 일반 인터넷으로 나가는 길은 아닙니다.
+- **해결:** Public 서브넷에 NAT Gateway를 두고 Private 라우팅 테이블에 `0.0.0.0/0 → NAT Gateway`를 추가했습니다. Amazon Linux 2023은 `yum` 대신 `dnf`를 쓴다는 것도 이때 확인했습니다.
 
-핵심 코드 흐름
-Nginx 설정: 80번 포트로 들어온 요청을 파이썬 앱이 떠 있는 8000번 포트로 전달(Reverse Proxy).
+### 3. ALB 주소로 접속하면 502 Bad Gateway
 
-FastAPI 앱 생성: test_main.py를 작성하고 RDS 연결 테스트 코드를 삽입.
+- **원인 찾기:** 보안 그룹과 라우팅부터 의심하지 않고, Session Manager로 EC2에 들어가 `/var/log/user-data-ollama.log`와 `app.log`를 확인했습니다. 네트워크가 아니라 Python 코드의 DB 연결 부분 오류였습니다.
+- **해결:** 서버 안에서 먼저 고쳐 동작을 확인한 뒤, 같은 수정을 Terraform의 시작 스크립트에 반영했습니다. 손으로 고친 서버가 코드와 달라지지 않도록 `terraform apply -replace`로 인스턴스를 새로 만들었습니다.
 
-가상환경(Venv): python3 -m venv로 독립적인 환경을 구축하고 fastapi, uvicorn, pymysql 설치.
+### 4. 모든 요청이 정확히 60초에 끊김 (504)
 
-백그라운드 실행: nohup과 &를 사용하여 터미널을 꺼도 앱이 유지되도록 설정.
+- **원인:** CPU로 Llama 3를 돌리니 한 번 답하는 데 약 47초가 걸렸고, 부하가 걸리면 60초를 넘었습니다. Nginx와 ALB의 기본 타임아웃이 둘 다 60초였습니다.
+- **해결:** ALB `idle_timeout`과 Nginx `proxy_read_timeout`을 300초로 늘렸습니다.
 
-⚠️ 5단계: 운영 및 보안 (Git & Destroy)
-마지막으로 배포 성공을 확인하고 뒷정리를 진행했습니다.
+### 5. 타임아웃을 늘려도 부하 테스트 실패율 100%
 
-502 Bad Gateway 해결: 앱이 뜨기까지의 시간차를 기다리거나, user-data.log를 통해 Network is unreachable 에러(라우팅 문제)를 진단하고 해결했습니다.
+- **상황:** t3.large에서 Locust로 10명이 동시에 질문하자 추론이 300초도 넘겨 전부 실패했습니다.
+- **판단:** 서버 사양을 올리면 비용이 크게 늘어납니다. 지금 사양에 맞는 모델을 고르는 쪽을 택했습니다.
+- **결과:** 같은 t3.large에서 TinyLlama로 바꾸자, 10명 동시 접속 시뮬레이션에서 실패율 0%, 초당 약 4.9건을 처리했습니다.
 
-Git Push: 성공한 코드를 저장했지만, userdata.sh에 DB 비밀번호가 하드코딩된 채로 올라간 점을 인지했습니다. (추후 Secrets Manager 등으로 개선 필요)
+### 그 밖에
 
-Terraform Destroy: 비용 절감을 위해 NAT Gateway, ALB, RDS 등 모든 자원을 깔끔하게 삭제
+- **PostgreSQL 버전 오류:** 지정한 엔진 버전이 리전에 없어서, `aws rds describe-db-engine-versions --engine postgres`로 사용 가능한 16.x 버전을 확인해 16.8로 맞췄습니다.
+- **destroy 중 오류:** 로컬 터미널(WSL) 시간이 실제 시간과 어긋나 AWS 요청 서명이 실패했습니다. 시스템 시간을 맞춘 뒤 다시 실행했습니다.
 
---------------------------------------------
-2026-03-03
---------------------------------------------
+## 비용 관리
 
-🚀 Architecture & Features (아키텍처 및 주요 기능)
+- 테스트가 끝나면 매번 `terraform destroy`로 NAT Gateway, ALB, RDS까지 모두 지웠습니다.
+- RDS는 Multi-AZ를 끄고 db.t3.micro를 썼고, NAT Gateway는 한 개만 뒀습니다.
+- 모델은 사양을 올리는 대신 가벼운 모델로 바꿨습니다.
 
-3-Tier 아키텍처 기반 자동화 배포: ALB - ASG(EC2, Amazon Linux 2023) - RDS(MySQL) 구조를 Terraform으로 코드로 관리(IaC)하여 일관된 인프라 프로비저닝 환경 구축.
+## 알고 있는 한계와 다음 단계
 
-보안 및 비용 최적화: 퍼블릭망(SSH, 22번 포트) 접근을 전면 차단하고, NAT Gateway 대신 VPC Endpoint(AWS PrivateLink)를 연동하여 AWS Systems Manager(SSM)를 통한 안전한 프라이빗 원격 접속 구현 및 트래픽 비용 절감.
+- **배포 방식:** CI는 `app/` 이미지를 ECR까지 올리지만, EC2는 아직 시작 스크립트로 앱을 직접 설치해 실행합니다. EC2가 ECR 이미지를 받아 실행하도록 바꾸는 것이 다음 단계입니다.
+- **권한:** GitHub Actions 역할에 AdministratorAccess를 붙였습니다. Terraform이 쓰는 서비스만 허용하도록 줄여야 합니다.
+- **로그:** CloudWatch 로그 그룹은 만들었지만, 서버에서 로그를 보내는 에이전트는 아직 설치하지 않았습니다.
+- **가용성:** NAT Gateway가 2a에만 있어서, 2a에 장애가 나면 2b의 서버도 밖으로 나가지 못합니다. 비용 때문에 하나만 뒀습니다.
 
-동적 구성 관리: Terraform의 templatefile을 활용해 RDS 엔드포인트 등의 동적 변수를 EC2의 userdata.sh에 주입하여 하드코딩 방지 및 보안성 강화.
+## 실행 방법
 
-🛠 Troubleshooting & Optimization (문제 해결 및 최적화)
+사전 준비: AWS CLI 인증, Terraform, 상태 파일용 S3 버킷과 DynamoDB 테이블
 
-이슈: EC2 프로비저닝 완료 후 ALB DNS 접속 시 Nginx 502 Bad Gateway 에러 발생.
+```bash
+terraform init
+terraform workspace select dev || terraform workspace new dev
+terraform plan
+terraform apply
 
-원인 파악: 인프라 네트워크(보안 그룹, 라우팅) 문제가 아님을 인지하고, SSM을 통해 프라이빗 EC2에 직접 접속. /var/log/user-data.log 및 애플리케이션 백그라운드 실행 로그(app.log)를 분석하여 Python 스크립트 내 DB 연결부의 구문/들여쓰기 에러가 원인임을 특정.
+# 출력된 ALB 주소로 접속
+terraform output alb-arn
 
-해결 및 IaC 동기화: 1. EC2 내부에서 라이브 핫픽스(Hotfix)를 적용하여 DB 연결 및 애플리케이션 정상 동작(방문자 카운터 API) 1차 확인.
-2. 수동으로 수정한 코드를 Terraform userdata.sh에 역으로 동기화(Sync)하고 GitHub Actions를 통해 재배포.
-3. 코드 수정 시 기존 인프라와 상태가 어긋나는 Drift 현상을 방지하기 위해, 불변 인프라(Immutable Infrastructure) 원칙에 따라 ASG 인스턴스를 교체(terraform apply -replace)하여 무결성 확보.
+# 부하 테스트
+locust -f locustfile.py --host http://<ALB 주소>
 
--- 추가로 sudo date -s "$(wget -qSO- --max-redirect=0 google.com 2>&1 | grep Date: | cut -d' ' -f5-8)Z" 
--> 테라폼 destroy중 로컬터미널과 실제 인터넷시간이 틀려서 destroy 과정중 에러가났음 위는 해결법
+# 정리
+terraform destroy
+```
 
+서버 로그 확인 (Session Manager로 접속한 뒤)
 
-----------------------------------
-2026-03-04
-----------------------------------
-
-# 1. 이전에 앞서 만들어놨던 ollama를 활용한 ai모듈과 내가만든 테라폼 인프라에 얹혀보기
-
-1. 우선 내가 만든 테라폼 rds는 mysql을 기반으로 되어있기에 cloud-ai-infra에 맞게 PostgreSQL로 변형
---> PostgreSQL을 쓰는 이유: 복잡한 쿼리 처리능력좋고, AI관련 메타데이터나 JSON형식을 다루는 데 강함
-
-2. modules/rds/main.tf 수정
-기존 mysql설정을 PostgreSQL 환경에 맞춰 업데이트
-
-3. userdata_ollama.sh 수정
-
-4. 기존 dev워크스페이스 상 t2.micro를 ollama구동에 맞게 t3.large로 업그레이드
-
-5. 기존 instance_type 선언 수정
-
-6. 기존 userdata템플릿코드부분 이름 userdata_ollama.sh로 수정
-
-7. postgreSQL 버전에러발생
-aws rds describe-db-engine-versions \
-    --engine postgres \
-    --query "DBEngineVersions[?starts_with(EngineVersion, '16')].EngineVersion" \
-    --output table
-해당명령어로 최신 버전 찾고 해결
-
-8. http://test-alb-dev-518069650.ap-northeast-2.elb.amazonaws.com/ask?prompt=안녕 내이름은 이경준이야 | 입력
-
-9. 현재 llama파일 받는것 시간때문에 에러가남 -> 바로 ssm 로그확인
-
-10. 로그확인의 2가지 명령어
-# 1. 유저데이터 실행 로그 확인 (모델 다운로드 상태 확인 가능)
-cat /var/log/user-data-ollama.log
-
-# 2. FastAPI 애플리케이션 로그 확인 (파이썬 에러 확인)
-cat /home/ec2-user/app/app.log
-
-11. ollama 대답확인중 시간초과발생
-
--> 트러블슈팅해결사례
-CPU 기반 AI 추론 서버 구축 중, 모델 연산 시간(약 47초)이 로드밸런서의 기본 임계값(60초)에 근접하여 504 Gateway Timeout이 발생하는 것을 확인했습니다. ALB의 Idle Timeout 설정을 300초로 최적화하여 서비스 가용성을 확보했으며, 서버 로그 분석을 통해 비정상 종료와 타임아웃의 차이를 명확히 구분하여 대응하였음
-
-그리고 postgreSQL에 접속해서 내가 보내는 질문에 대답이 들어왔는지 확인
-<EC2 내부에서 PostgreSQL 접속 (비밀번호 입력 필요)>
-psql -h ${db_endpoint} -U test -d test_PostgreSQL
-
-<대화기록회>
-SELECT * FROM ai_history;
-
-12. terrform destroy
-
--------------------------
-2026-03-06
--------------------------
-
-1. 문제발생 및 배경
-
-문제상황: t3.large환경에서 Llama3 모델을 서빙할 때, Locust 부하 테스트 결과 성공률이 0퍼센트, 504 에러 발생
-
-원인분석: 단일 추론 시간이 300초를 초과해서 ALB및 Nginx의 타임아웃 임계치를 넘어섰으며, 사양 대비 모델이너무 무거워 발생한걸로 생각
-
-2. 결정
-
-모델 교체: Llama3 모델 대신 가벼운 TinyLlama로 모델을 교체하기로함
-
-최적화: 무조건적인 인스턴스 스펙상향보다는, 비용측면에서 효율적이고 프로젝트상 결과도출이 시급한 지금, 현재 하드웨어에  최적화된 모델을 선택하는 경험을 해봄
-
-3. 결과
-
-성능 : 동일한 t3.large환경에서 실패율이 0% 달성
--> 10명이 접속하는 시뮬레이션 환경은 동일했음
-
-가용성 확보: 인프라의 전구간의 가동 안정성을 확보했음. 이제 사용자에게 지연없는 대화 제공가능.
-
-다음단계-> Terraform을 활용해 Cloudwatch로 모니터링 환경 구축예정
-
-<CloudWatch 및 SNS로 실시간 통보채널 확보>
-1.우선 개인 메일로 구독을하여 일정 cpu사용량 초과시 알람이 오도록 설정
-
-
-2.ssm연결해서 현재 서버에 stress-ng --cpu 2 --timeout 600s 로 부하를 줬음
-
-3. 몇 분있어 바로 이메일로 알람(경고)가 왔음
-
-4. 콘솔창에 CloudWatch로 들어가보니 CPU의 부하가 초과하는걸 직접 표로 볼수있었음
-
-5. 그리고 stress를 중단했더니, 곧바로 CPU의 부하가 정상적으로 줄어들었음을 발견
-
-결론: 이로써 CloudWatch를 통해 모니터링으로 장애를 확인할수있음을 경험했음.
-
--------------------------------
-2026-03-09
--------------------------------
-
-아키텍처 다이어그램 최신화
-
-![Architecture Diagram](./images/모니터링까지버전.drawio.png)
-
-1. High Availability (Multi-AZ)
-   - Multi-AZ Deployment: 인프라 리소스를 `AZ-A`와 `AZ-B`로 분산 배치하여 특정 가용 영역 장애 시에도 서비스 연속성을 보장합니다.
-   - Auto Scaling Group (ASG): 두 가용 영역을 가로질러 인스턴스를 관리하며, 트래픽 변화에 따라 유연하게 리소스를 확장합니다.
-
-2. 3-Tier AI Serving Stack
-   - Nginx & FastAPI: 리버스 프록시와 API 서버를 통한 안정적인 요청 처리.
-   - TinyLlama : 리소스 제약 환경에 맞춰 모델을 라이트사이징하여 RPS 4.9 및 실패율 0% 달성.
-
-3. Observability & Alerting
-   - Real-time Monitoring: CloudWatch를 통해 인프라 지표와 로그를 중앙 집중형으로 관리합니다.
-   - SNS Alerting System: CPU 부하 등 임계치 초과 시 즉각적으로 이메일 알림을 발송하는 장애 대응 체계를 구축했습니다.
-
-4. CI/CD Pipeline
-   - GitHub Actions & ECR: 코드 업데이트 시 자동으로 이미지를 빌드하고 ECR로 푸시하여 무중단 배포의 기반을 마련했습니다.
+```bash
+cat /var/log/user-data-ollama.log      # 시작 스크립트, 모델 다운로드
+cat /home/ec2-user/app/app.log         # FastAPI 로그
+```

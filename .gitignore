@@ -5,3 +5,5 @@ test.pem
 .terraform.lock.hcl
 
 venv_locust/
+__pycache__/
+*.swp
