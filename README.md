@@ -1,6 +1,6 @@
 # Cloud-oLlama-Infra
 
-Terraform으로 AWS 3-Tier 인프라를 만들고, 그 위에 Ollama 기반 AI 챗봇(FastAPI)을 올린 개인 프로젝트입니다.
+Terraform으로 ALB, Auto Scaling EC2, RDS를 Public과 Private 서브넷에 나눠 구성하고, 그 위에 Ollama 기반 AI 챗봇(FastAPI)을 올린 개인 프로젝트입니다.
 
 - 기간: 2026.02 ~ 2026.03
 - 역할: 설계, Terraform 작성, 배포, 부하 테스트, 모니터링 (1인)
@@ -114,6 +114,7 @@ main 브랜치에 푸시하면 GitHub Actions가 OIDC로 IAM 역할을 받아 �
 - **배포 방식:** CI는 `app/` 이미지를 ECR까지 올리지만, EC2는 아직 시작 스크립트로 앱을 직접 설치해 실행합니다. EC2가 ECR 이미지를 받아 실행하도록 바꾸는 것이 다음 단계입니다.
 - **권한:** GitHub Actions 역할에 AdministratorAccess를 붙였습니다. Terraform이 쓰는 서비스만 허용하도록 줄여야 합니다.
 - **로그:** CloudWatch 로그 그룹은 만들었지만, 서버에서 로그를 보내는 에이전트는 아직 설치하지 않았습니다.
+- **계층 분리:** Nginx, FastAPI, Ollama가 같은 EC2에 있고, EC2와 RDS가 같은 Private 서브넷과 라우팅 테이블을 씁니다. DB 전용 서브넷을 따로 두어 NAT 경로를 없애고, 웹 서버와 앱 서버를 나누는 것이 다음 단계입니다.
 - **가용성:** NAT Gateway가 2a에만 있어서, 2a에 장애가 나면 2b의 서버도 밖으로 나가지 못합니다. 비용 때문에 하나만 뒀습니다.
 
 ## 실행 방법
